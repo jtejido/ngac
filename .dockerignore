@@ -1,0 +1,13 @@
+.git
+.github
+.DS_Store
+
+compose*.yml
+README.md
+
+.env
+.env.*
+!.env.sample
+
+docker
+Makefile

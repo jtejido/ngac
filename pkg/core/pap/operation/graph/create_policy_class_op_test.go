@@ -1,0 +1,112 @@
+package graph_test
+
+import (
+	"testing"
+
+	coremempap "github.com/jtejido/ngac/pkg/core/impl/memory/pap"
+	"github.com/jtejido/ngac/pkg/core/pap/admin"
+	"github.com/jtejido/ngac/pkg/core/pap/operation/accessright"
+	typepkg "github.com/jtejido/ngac/pkg/core/pap/operation/arg/type"
+	"github.com/jtejido/ngac/pkg/core/pap/operation/graph"
+	policyctx "github.com/jtejido/ngac/pkg/core/pap/query/model/context"
+	"github.com/jtejido/ngac/pkg/core/pdp"
+	"github.com/jtejido/ngac/pkg/core/util"
+)
+
+func TestCreatePolicyClassOp(t *testing.T) {
+	t.Run("Metadata", func(t *testing.T) {
+		op := graph.NewCreatePolicyClassOp()
+		if op.GetName() != "create_policy_class" {
+			t.Fatalf("expected name create_policy_class, got %q", op.GetName())
+		}
+		if op.GetReturnType().Name() != typepkg.LONG_TYPE.Name() {
+			t.Fatalf("expected long return type %q, got %q", typepkg.LONG_TYPE.Name(), op.GetReturnType().Name())
+		}
+		params := op.GetFormalParameters()
+		if len(params) != 1 {
+			t.Fatalf("expected 1 parameter, got %d", len(params))
+		}
+		if params[0].Name() != "name" {
+			t.Fatalf("expected parameter name, got %q", params[0].Name())
+		}
+		if len(op.GetRequiredCapabilities()) == 0 {
+			t.Fatal("expected required capabilities")
+		}
+	})
+
+	t.Run("CanExecuteWhenAuthorized", func(t *testing.T) {
+		pap := newOperationTestPAP(t)
+		ids := setupCreatePolicyClassAuthorizationFixture(t, pap, true)
+
+		op := graph.NewCreatePolicyClassOp()
+		args, err := op.ValidateArgs(map[string]any{"name": "pc2"})
+		if err != nil {
+			t.Fatalf("ValidateArgs() error = %v", err)
+		}
+		if err := op.CanExecute(pap, policyctx.UserNodeByID(ids["u1"]), args); err != nil {
+			t.Fatalf("CanExecute() error = %v", err)
+		}
+	})
+
+	t.Run("CanExecuteWhenUnauthorized", func(t *testing.T) {
+		pap := newOperationTestPAP(t)
+		ids := setupCreatePolicyClassAuthorizationFixture(t, pap, false)
+
+		op := graph.NewCreatePolicyClassOp()
+		args, err := op.ValidateArgs(map[string]any{"name": "pc2"})
+		if err != nil {
+			t.Fatalf("ValidateArgs() error = %v", err)
+		}
+		err = op.CanExecute(pap, policyctx.UserNodeByID(ids["u2"]), args)
+		if err == nil {
+			t.Fatal("expected unauthorized error")
+		}
+		if _, ok := err.(*pdp.UnauthorizedException); !ok {
+			t.Fatalf("expected UnauthorizedException, got %T", err)
+		}
+	})
+}
+
+func setupCreatePolicyClassAuthorizationFixture(t *testing.T, pap *coremempap.MemoryPAP, authorized bool) map[string]int64 {
+	t.Helper()
+	if err := pap.Modify().Operations().SetResourceAccessRights(accessright.New("read")); err != nil {
+		t.Fatalf("SetResourceAccessRights() error = %v", err)
+	}
+	pc1, err := pap.Modify().Graph().CreatePolicyClass("pc1")
+	if err != nil {
+		t.Fatalf("CreatePolicyClass() error = %v", err)
+	}
+	ua1, err := pap.Modify().Graph().CreateUserAttribute("ua1", []int64{pc1})
+	if err != nil {
+		t.Fatalf("CreateUserAttribute(ua1) error = %v", err)
+	}
+	ua2, err := pap.Modify().Graph().CreateUserAttribute("ua2", []int64{pc1})
+	if err != nil {
+		t.Fatalf("CreateUserAttribute(ua2) error = %v", err)
+	}
+	oa1, err := pap.Modify().Graph().CreateObjectAttribute("oa1", []int64{pc1})
+	if err != nil {
+		t.Fatalf("CreateObjectAttribute() error = %v", err)
+	}
+	if authorized {
+		if err := pap.Modify().Graph().Associate(ua1, admin.PMAdminBaseOA.NodeID(), accessright.New("admin:graph:node:create")); err != nil {
+			t.Fatalf("Associate() error = %v", err)
+		}
+	} else {
+		if oa1 != util.ID("oa1") {
+			t.Fatalf("expected deterministic oa1 id, got %d", oa1)
+		}
+		if err := pap.Modify().Graph().Associate(ua1, oa1, accessright.New("read")); err != nil {
+			t.Fatalf("Associate() error = %v", err)
+		}
+	}
+	u1, err := pap.Modify().Graph().CreateUser("u1", []int64{ua1})
+	if err != nil {
+		t.Fatalf("CreateUser(u1) error = %v", err)
+	}
+	u2, err := pap.Modify().Graph().CreateUser("u2", []int64{ua2})
+	if err != nil {
+		t.Fatalf("CreateUser(u2) error = %v", err)
+	}
+	return map[string]int64{"u1": u1, "u2": u2}
+}
